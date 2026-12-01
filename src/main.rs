@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod http;
 mod json_highlighter;
 mod model;
@@ -22,9 +24,54 @@ fn main() -> iced::Result {
         .title("Oxide Client")
         .theme(style::theme())
         .subscription(App::subscription)
-        .window_size((1360.0, 860.0))
+        .window(iced::window::Settings {
+            size: iced::Size::new(1360.0, 860.0),
+            min_size: Some(iced::Size::new(1040.0, 680.0)),
+            icon: application_icon(),
+            ..iced::window::Settings::default()
+        })
         .antialiasing(true)
         .run()
+}
+
+fn application_icon() -> Option<iced::window::Icon> {
+    let bitmap = include_bytes!("../assets/oxide-icon.bmp");
+    if bitmap.len() < 54 || &bitmap[..2] != b"BM" {
+        return None;
+    }
+
+    let pixel_offset = u32::from_le_bytes(bitmap[10..14].try_into().ok()?) as usize;
+    let width = i32::from_le_bytes(bitmap[18..22].try_into().ok()?);
+    let height = i32::from_le_bytes(bitmap[22..26].try_into().ok()?);
+    let bits_per_pixel = u16::from_le_bytes(bitmap[28..30].try_into().ok()?);
+    if width <= 0 || height == 0 || bits_per_pixel != 24 {
+        return None;
+    }
+
+    let width = width as usize;
+    let top_down = height < 0;
+    let height = height.unsigned_abs() as usize;
+    let row_size = (width * 3).div_ceil(4) * 4;
+    let required = pixel_offset.checked_add(row_size.checked_mul(height)?)?;
+    if bitmap.len() < required {
+        return None;
+    }
+
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for output_y in 0..height {
+        let source_y = if top_down {
+            output_y
+        } else {
+            height - output_y - 1
+        };
+        let row_start = pixel_offset + source_y * row_size;
+        for x in 0..width {
+            let pixel = row_start + x * 3;
+            rgba.extend_from_slice(&[bitmap[pixel + 2], bitmap[pixel + 1], bitmap[pixel], 255]);
+        }
+    }
+
+    iced::window::icon::from_rgba(rgba, width as u32, height as u32).ok()
 }
 
 struct RequestTab {
